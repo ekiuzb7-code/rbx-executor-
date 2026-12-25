@@ -188,10 +188,11 @@ static void fillRect(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, float x
     rt->FillRectangle(rect(x, y, w, h), brush);
 }
 
-static void drawText(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, IDWriteTextFormat* fmt,
+static void drawText(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
+                     const ComPtr<IDWriteTextFormat>& fmt,
                      const std::wstring& text, float x, float y, float w, float h, D2D1_COLOR_F c) {
     brush->SetColor(c);
-    rt->DrawTextW(text.c_str(), (UINT32)text.size(), fmt, rect(x, y, w, h), brush,
+    rt->DrawTextW(text.c_str(), (UINT32)text.size(), fmt.Get(), rect(x, y, w, h), brush,
                   D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
