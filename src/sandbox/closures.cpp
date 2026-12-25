@@ -19,7 +19,7 @@ struct HookRecord {
 
     lua_CFunction origCFn = nullptr;
     lua_Continuation origCont = nullptr;
-    const char* origDebugname = nullptr;
+    TString* origDebugname = nullptr;
     std::vector<TValue> origCUpvals;
 };
 
@@ -45,7 +45,10 @@ static int c_hook_dispatcher(lua_State* L) {
             if (r->target == self) { rec = r; break; }
         }
     }
-    if (!rec) return luaL_error(L, "hook dispatcher: record missing");
+    if (!rec) {
+        luaL_error(L, "hook dispatcher: record missing");
+        return 0;
+    }
     int nargs = lua_gettop(L);
     push_closure_value(L, rec->hookFn);
     lua_insert(L, 1);
@@ -268,13 +271,15 @@ static int l_hookmetamethod(lua_State* L) {
     const char* name = luaL_checkstring(L, 2);
     if (!lua_isfunction(L, 3)) luaL_typeerror(L, 3, "function");
     if (!lua_getmetatable(L, 1)) {
-        return luaL_error(L, "hookmetamethod: object has no metatable");
+        luaL_error(L, "hookmetamethod: object has no metatable");
+        return 0;
     }
     int mtIdx = lua_gettop(L);
     lua_getfield(L, mtIdx, name);
     if (!lua_isfunction(L, -1)) {
         lua_pop(L, 2);
-        return luaL_error(L, "hookmetamethod: metamethod '%s' not found", name);
+        luaL_error(L, "hookmetamethod: metamethod '%s' not found", name);
+        return 0;
     }
     int origIdx = lua_gettop(L);
     Closure* orig = closure_at(L, origIdx);

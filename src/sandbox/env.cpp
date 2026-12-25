@@ -177,7 +177,7 @@ struct FilterCtx {
 };
 
 static std::string closure_name(Closure* c) {
-    if (c->isC) return c->c.debugname ? std::string(c->c.debugname) : std::string();
+    if (c->isC) return c->c.debugname ? std::string(getstr(c->c.debugname)) : std::string();
     if (c->l.p && c->l.p->debugname) return std::string(getstr(c->l.p->debugname));
     return "";
 }

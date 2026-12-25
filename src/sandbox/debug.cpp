@@ -19,7 +19,7 @@ static int l_debug_getproto(lua_State* L) {
     int idx = (int)luaL_checkinteger(L, 2);
     bool activated = lua_toboolean(L, 3) != 0;
     Proto* p = c->l.p;
-    if (idx < 1 || idx > p->sizep) return luaL_error(L, "proto index out of bounds");
+    if (idx < 1 || idx > p->sizep) { luaL_error(L, "proto index out of bounds"); return 0; }
     Proto* child = p->p[idx - 1];
     if (activated) {
         // find existing closure with this proto from GC memory
@@ -80,7 +80,7 @@ static int l_debug_setconstant(lua_State* L) {
     Closure* c = to_closure(L, 1, false);
     int idx = (int)luaL_checkinteger(L, 2);
     Proto* p = c->l.p;
-    if (idx < 1 || idx > p->sizek) return luaL_error(L, "constant index out of bounds");
+    if (idx < 1 || idx > p->sizek) { luaL_error(L, "constant index out of bounds"); return 0; }
     TValue* src = const_cast<TValue*>(luaA_toobject(L, 3));
     p->k[idx - 1] = *src;
     if (iscollectable(src)) luaC_barrierback(L, obj2gco(p), &p->gclist);
@@ -99,7 +99,7 @@ static const char* upvalue_name(Closure* c, int n) {
 static int l_debug_getupvalue(lua_State* L) {
     Closure* c = to_closure(L, 1, true);
     int n = (int)luaL_checkinteger(L, 2);
-    if (n < 1 || n > c->nupvalues) return luaL_error(L, "upvalue index out of bounds");
+    if (n < 1 || n > c->nupvalues) { luaL_error(L, "upvalue index out of bounds"); return 0; }
     const char* name = upvalue_name(c, n);
     TValue* val = nullptr;
     if (c->isC) {
@@ -132,20 +132,20 @@ static int l_debug_getupvalues(lua_State* L) {
 static int l_debug_setupvalue(lua_State* L) {
     Closure* c = to_closure(L, 1, true);
     int n = (int)luaL_checkinteger(L, 2);
-    if (n < 1 || n > c->nupvalues) return luaL_error(L, "upvalue index out of bounds");
+    if (n < 1 || n > c->nupvalues) { luaL_error(L, "upvalue index out of bounds"); return 0; }
     TValue* src = const_cast<TValue*>(luaA_toobject(L, 3));
     if (c->isC) {
         c->c.upvals[n - 1] = *src;
-        if (iscollectable(src)) luaC_barrier(L, c, gcvalue(src));
+        if (iscollectable(src)) luaC_barrier(L, c, src);
     } else {
         TValue* r = &c->l.uprefs[n - 1];
         if (ttisupval(r)) {
             UpVal* uv = upvalue(r);
             *uv->v = *src;
-            if (iscollectable(src)) luaC_barrier(L, uv, gcvalue(src));
+            if (iscollectable(src)) luaC_barrier(L, uv, src);
         } else {
             *r = *src;
-            if (iscollectable(src)) luaC_barrier(L, c, gcvalue(src));
+            if (iscollectable(src)) luaC_barrier(L, c, src);
         }
     }
     const char* name = upvalue_name(c, n);
@@ -156,8 +156,8 @@ static int l_debug_setupvalue(lua_State* L) {
 static int l_debug_getstack(lua_State* L) {
     int level = (int)luaL_checkinteger(L, 1);
     int index = (int)luaL_checkinteger(L, 2);
-    CallInfo* ci = L->ci;
-    for (int i = 0; i < level && ci != &L->base_ci; i++) ci = ci->previous;
+    if (unsigned(level) >= unsigned(L->ci - L->base_ci)) { lua_pushnil(L); return 1; }
+    CallInfo* ci = L->ci - level;
     StkId base = ci->func + 1;
     StkId slot = base + (index - 1);
     if (slot >= ci->top || slot >= L->top) { lua_pushnil(L); return 1; }
@@ -168,14 +168,13 @@ static int l_debug_getstack(lua_State* L) {
 static int l_debug_setstack(lua_State* L) {
     int level = (int)luaL_checkinteger(L, 1);
     int index = (int)luaL_checkinteger(L, 2);
-    CallInfo* ci = L->ci;
-    for (int i = 0; i < level && ci != &L->base_ci; i++) ci = ci->previous;
+    if (unsigned(level) >= unsigned(L->ci - L->base_ci)) return 0;
+    CallInfo* ci = L->ci - level;
     StkId base = ci->func + 1;
     StkId slot = base + (index - 1);
     if (slot >= ci->top || slot >= L->top) return 0;
     TValue* src = const_cast<TValue*>(luaA_toobject(L, 3));
     *slot = *src;
-    if (iscollectable(src)) luaC_barrier(L, ci->func, gcvalue(src));
     return 0;
 }
 
