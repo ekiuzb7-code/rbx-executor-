@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <algorithm>
+#include <cwctype>
 #include <string>
 #include <vector>
 
@@ -37,9 +38,21 @@ enum {
     ID_TIMER_CARET = 1
 };
 
-static const float kSidebarW = 260.f;
-static const float kStatusH = 26.f;
-static const float kTabStripH = 30.f;
+static const float kSidebarW = 285.f;
+static const float kStatusH = 28.f;
+static const float kTabStripH = 46.f;
+static const float kLineH = 28.f;
+static const float kGutterW = 58.f;
+static const float kCharW = 7.8f;
+static const float kEditorTop = kTabStripH + 14.f;
+static const float kTreeTop = 158.f;
+static const float kTreeRowH = 32.f;
+static const float kPillW = 314.f;
+static const float kPillH = 62.f;
+static const float kPillMarginR = 18.f;
+static const float kPillMarginB = 14.f;
+
+static const DWORD kAccent = 0x6366F1;
 
 App* g_app = nullptr;
 
@@ -82,6 +95,68 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+static void fillRect(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, float x, float y, float w, float h, D2D1_COLOR_F c) {
+    brush->SetColor(c);
+    rt->FillRectangle(rect(x, y, w, h), brush);
+}
+
+static void fillRound(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, float x, float y, float w, float h, float rx, float ry, D2D1_COLOR_F c) {
+    brush->SetColor(c);
+    rt->FillRoundedRectangle(D2D1::RoundedRect(rect(x, y, w, h), rx, ry), brush);
+}
+
+static void strokeRound(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, float x, float y, float w, float h, float rx, float ry, D2D1_COLOR_F c, float sw) {
+    brush->SetColor(c);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(rect(x, y, w, h), rx, ry), brush, sw);
+}
+
+static void strokeRect(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, float x, float y, float w, float h, D2D1_COLOR_F c, float sw) {
+    brush->SetColor(c);
+    rt->DrawRectangle(rect(x, y, w, h), brush, sw);
+}
+
+static void drawLine(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, float x1, float y1, float x2, float y2, D2D1_COLOR_F c, float sw) {
+    brush->SetColor(c);
+    rt->DrawLine(D2D1::Point2F(x1, y1), D2D1::Point2F(x2, y2), brush, sw);
+}
+
+static void drawText(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
+                     const ComPtr<IDWriteTextFormat>& fmt,
+                     const std::wstring& text, float x, float y, float w, float h, D2D1_COLOR_F c) {
+    brush->SetColor(c);
+    rt->DrawTextW(text.c_str(), (UINT32)text.size(), fmt.Get(), rect(x, y, w, h), brush,
+                  D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+static float textWidth(IDWriteFactory* dw, const ComPtr<IDWriteTextFormat>& fmt, const std::wstring& s) {
+    if (!dw || s.empty()) return 0.f;
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), fmt.Get(), 4096.f, 128.f, &layout)))
+        return 0.f;
+    DWRITE_TEXT_METRICS m{};
+    layout->GetMetrics(&m);
+    return m.widthIncludingTrailingWhitespace;
+}
+
+static D2D1_RECT_F pillRectFor(float width, float height) {
+    return rect(width - kPillW - kPillMarginR, height - kStatusH - kPillH - kPillMarginB, kPillW, kPillH);
+}
+
+static std::vector<int> filteredTabs(const std::vector<ScriptTab>& tabs, const std::wstring& filter) {
+    std::vector<int> out;
+    std::wstring needle;
+    needle.reserve(filter.size());
+    for (wchar_t ch : filter) needle.push_back((wchar_t)towlower(ch));
+    for (int i = 0; i < (int)tabs.size(); i++) {
+        if (needle.empty()) { out.push_back(i); continue; }
+        std::wstring hay;
+        hay.reserve(tabs[i].name.size());
+        for (wchar_t ch : tabs[i].name) hay.push_back((wchar_t)towlower(ch));
+        if (hay.find(needle) != std::wstring::npos) out.push_back(i);
+    }
+    return out;
+}
+
 bool App::init(HINSTANCE hInst) {
     m_hInst = hInst;
     g_app = this;
@@ -106,6 +181,13 @@ bool App::init(HINSTANCE hInst) {
     m_dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                                       DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
                                       13.f, L"en-us", &m_titleFormat);
+    m_dwriteFactory->CreateTextFormat(L"Segoe MDL2 Assets", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                                      DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                      12.f, L"en-us", &m_iconFormat);
+
+    for (auto* fp : {&m_uiFormat, &m_monoFormat, &m_monoNumFormat, &m_smallFormat, &m_titleFormat, &m_iconFormat}) {
+        if (*fp) (*fp)->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    }
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -183,66 +265,102 @@ void App::onPaint() {
     EndPaint(m_hwnd, &ps);
 }
 
-static void fillRect(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, float x, float y, float w, float h, D2D1_COLOR_F c) {
-    brush->SetColor(c);
-    rt->FillRectangle(rect(x, y, w, h), brush);
-}
-
-static void drawText(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
-                     const ComPtr<IDWriteTextFormat>& fmt,
-                     const std::wstring& text, float x, float y, float w, float h, D2D1_COLOR_F c) {
-    brush->SetColor(c);
-    rt->DrawTextW(text.c_str(), (UINT32)text.size(), fmt.Get(), rect(x, y, w, h), brush,
-                  D2D1_DRAW_TEXT_OPTIONS_CLIP);
-}
-
 void App::drawUI() {
-    // background
-    fillRect(m_rt.Get(), m_brush.Get(), 0, 0, (float)m_width, (float)m_height, col(0xF4F1EB));
-
+    fillRect(m_rt.Get(), m_brush.Get(), 0, 0, (float)m_width, (float)m_height, col(0x131418));
     drawSidebar();
     drawEditor();
+    if (m_showOutput) drawOutput();
     drawStatusBar();
     drawPill();
-    if (m_showOutput) drawOutput();
 }
 
 void App::drawSidebar() {
     float w = kSidebarW;
-    fillRect(m_rt.Get(), m_brush.Get(), 0, 0, w, (float)m_height - kStatusH, col(0xEFEBE3));
-    fillRect(m_rt.Get(), m_brush.Get(), w - 1, 0, 1, (float)m_height, col(0xDDD8CE));
+    float h = (float)m_height - kStatusH;
+    fillRect(m_rt.Get(), m_brush.Get(), 0, 0, w, h, col(0x1A1C21));
+    fillRect(m_rt.Get(), m_brush.Get(), w - 1, 0, 1, h, col(0x2A2D35));
 
-    drawText(m_rt.Get(), m_brush.Get(), m_titleFormat, L"Explorer", 16, 14, 120, 22, col(0x2A2823));
-    // count badge
-    fillRect(m_rt.Get(), m_brush.Get(), 92, 16, 22, 18, col(0xE2DDD2));
-    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, std::to_wstring(m_tabs.size()), 99, 18, 20, 16, col(0x6B6558));
+    // header
+    std::wstring title = L"Explorer";
+    drawText(m_rt.Get(), m_brush.Get(), m_titleFormat, title, 16, 14, 120, 22, col(0xECEEF3));
+    float tw = textWidth(m_dwriteFactory.Get(), m_titleFormat, title);
+    std::wstring count = std::to_wstring(m_tabs.size());
+    float cw = textWidth(m_dwriteFactory.Get(), m_smallFormat, count);
+    float badgeW = (cw + 14.f < 24.f) ? 24.f : cw + 14.f;
+    float bx = 16.f + tw + 9.f;
+    fillRound(m_rt.Get(), m_brush.Get(), bx, 17.f, badgeW, 18.f, 9.f, 9.f, col(0x2A2E38));
+    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, count, bx + (badgeW - cw) * 0.5f, 19.f, cw + 4.f, 16.f, col(0xA7AEBE));
 
-    // pill Workspace / Autoexec
-    fillRect(m_rt.Get(), m_brush.Get(), 16, 46, 106, 24, col(0xE4DFD4));
-    fillRect(m_rt.Get(), m_brush.Get(), 16, 46, 53, 24, col(0xFFFFFF));
-    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, L"Workspace", 24, 51, 46, 16, col(0x2A2823));
-    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, L"Autoexec", 78, 51, 46, 16, col(0x7A7468));
+    // Workspace / Autoexec toggle
+    fillRound(m_rt.Get(), m_brush.Get(), 16, 50, 168, 28, 14, 14, col(0x22252C));
+    strokeRound(m_rt.Get(), m_brush.Get(), 16, 50, 168, 28, 14, 14, col(0x323641), 1.f);
+    for (int i = 0; i < 2; i++) {
+        bool active = (m_segMode == i);
+        float sx = 18.f + i * 82.f;
+        if (active) fillRound(m_rt.Get(), m_brush.Get(), sx, 52.f, 82.f, 24.f, 12.f, 12.f, col(0x363B4A));
+        std::wstring label = i == 0 ? L"Workspace" : L"Autoexec";
+        float lw = textWidth(m_dwriteFactory.Get(), m_smallFormat, label);
+        drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, label, sx + (82.f - lw) * 0.5f, 56.f, lw + 6.f, 16.f,
+                 active ? col(0xF1F3F7) : col(0x7E8596));
+    }
 
-    // filter box
-    fillRect(m_rt.Get(), m_brush.Get(), 16, 80, w - 32, 26, col(0xFFFFFF));
+    // filter field
+    bool filterFocus = (m_focus == FocusTarget::Filter);
+    float fx = 16.f, fy = 90.f, fw = w - 32.f, fh = 32.f;
+    fillRound(m_rt.Get(), m_brush.Get(), fx, fy, fw, fh, 8.f, 8.f, col(0x23262D));
+    strokeRound(m_rt.Get(), m_brush.Get(), fx, fy, fw, fh, 8.f, 8.f, filterFocus ? colA(kAccent, 0.85f) : col(0x323641), filterFocus ? 1.4f : 1.f);
+    // sparkle / star icon
+    {
+        float cx = fx + 17.f, cy = fy + 16.f;
+        D2D1_COLOR_F ic = filterFocus ? col(0x9DA0FF) : col(0x7C8292);
+        drawLine(m_rt.Get(), m_brush.Get(), cx, cy - 5.f, cx, cy + 5.f, ic, 1.3f);
+        drawLine(m_rt.Get(), m_brush.Get(), cx - 5.f, cy, cx + 5.f, cy, ic, 1.3f);
+        drawLine(m_rt.Get(), m_brush.Get(), cx - 2.6f, cy - 2.6f, cx + 2.6f, cy + 2.6f, ic, 1.1f);
+        drawLine(m_rt.Get(), m_brush.Get(), cx - 2.6f, cy + 2.6f, cx + 2.6f, cy - 2.6f, ic, 1.1f);
+    }
     std::wstring filterText = m_filter.empty() ? L"Filter scripts..." : m_filter;
-    drawText(m_rt.Get(), m_brush.Get(), m_uiFormat, filterText, 24, 84, w - 48, 20,
-             m_filter.empty() ? col(0x9A9385) : col(0x2A2823));
+    drawText(m_rt.Get(), m_brush.Get(), m_uiFormat, filterText, fx + 30.f, fy + 6.f, fw - 40.f, 20.f,
+             m_filter.empty() ? col(0x6F7585) : col(0xE6E8EE));
+    if (filterFocus && m_caretVisible) {
+        float tw2 = textWidth(m_dwriteFactory.Get(), m_uiFormat, filterText);
+        fillRect(m_rt.Get(), m_brush.Get(), fx + 30.f + tw2 + 1.f, fy + 7.f, 1.4f, 18.f, col(0xC7C9FF));
+    }
 
-    // folder tree
-    drawText(m_rt.Get(), m_brush.Get(), m_uiFormat, L"v  tabs", 20, 122, 120, 20, col(0x5B564C));
-    float y = 148;
-    for (size_t i = 0; i < m_tabs.size(); i++) {
-        bool active = (int)i == m_activeTab;
+    // section label
+    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, m_segMode == 0 ? L"SCRIPTS" : L"AUTOEXEC", 20.f, 136.f, 200.f, 16.f, col(0x666C7C));
+
+    if (m_segMode == 1) {
+        drawText(m_rt.Get(), m_brush.Get(), m_uiFormat, L"No autoexec scripts", 22.f, kTreeTop + 2.f, w - 44.f, 20.f, col(0x6F7585));
+        return;
+    }
+
+    std::vector<int> visible = filteredTabs(m_tabs, m_filter);
+    if (visible.empty()) {
+        drawText(m_rt.Get(), m_brush.Get(), m_uiFormat, L"No matching scripts", 22.f, kTreeTop + 2.f, w - 44.f, 20.f, col(0x6F7585));
+        return;
+    }
+
+    for (size_t row = 0; row < visible.size(); row++) {
+        int idx = visible[row];
+        float y = kTreeTop + (float)row * kTreeRowH;
+        if (y > h - kTreeRowH) break;
+        bool active = (idx == m_activeTab);
         if (active) {
-            fillRect(m_rt.Get(), m_brush.Get(), 12, y - 3, w - 24, 26, colA(0x4F46E5, 0.10f));
+            fillRound(m_rt.Get(), m_brush.Get(), 10.f, y, w - 20.f, 30.f, 8.f, 8.f, colA(kAccent, 0.16f));
+            strokeRound(m_rt.Get(), m_brush.Get(), 10.f, y, w - 20.f, 30.f, 8.f, 8.f, colA(kAccent, 0.35f), 1.f);
         }
-        drawText(m_rt.Get(), m_brush.Get(), m_uiFormat, m_tabs[i].name, 34, y, w - 60, 20,
-                 active ? col(0x2A2823) : col(0x5B564C));
+        D2D1_COLOR_F ic = active ? col(0xA5A7FF) : col(0x7A8090);
+        D2D1_COLOR_F tc = active ? col(0xF3F4F8) : col(0xB4BAC7);
+        // doc icon
+        float ix = 22.f, iy = y + 8.f;
+        strokeRound(m_rt.Get(), m_brush.Get(), ix, iy, 11.f, 14.f, 2.f, 2.f, ic, 1.3f);
+        drawLine(m_rt.Get(), m_brush.Get(), ix + 3.f, iy + 5.f, ix + 8.f, iy + 5.f, ic, 1.1f);
+        drawLine(m_rt.Get(), m_brush.Get(), ix + 3.f, iy + 8.f, ix + 8.f, iy + 8.f, ic, 1.1f);
+        drawText(m_rt.Get(), m_brush.Get(), m_uiFormat, m_tabs[idx].name, 44.f, y + 6.f, w - 80.f, 20.f, tc);
         if (active) {
-            fillRect(m_rt.Get(), m_brush.Get(), 24, y + 7, 4, 4, col(0x4F46E5));
+            m_brush->SetColor(col(kAccent));
+            m_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(w - 22.f, y + 15.f), 3.2f, 3.2f), m_brush.Get());
         }
-        y += 28;
     }
 }
 
@@ -252,20 +370,49 @@ void App::drawEditor() {
     float eh = (float)m_height - kStatusH;
 
     // tab strip
-    fillRect(m_rt.Get(), m_brush.Get(), sx, 0, ew, kTabStripH, col(0xECE8DF));
-    std::wstring tabName = m_tabs.empty() ? L"" : m_tabs[m_activeTab].name;
-    fillRect(m_rt.Get(), m_brush.Get(), sx, 0, 120, kTabStripH, col(0xF4F1EB));
-    fillRect(m_rt.Get(), m_brush.Get(), sx, kTabStripH - 2, 120, 2, col(0x4F46E5));
-    drawText(m_rt.Get(), m_brush.Get(), m_uiFormat, tabName, sx + 14, 7, 100, 20, col(0x2A2823));
-    drawText(m_rt.Get(), m_brush.Get(), m_titleFormat, L"+", sx + 130, 5, 24, 22, col(0x5B564C));
+    fillRect(m_rt.Get(), m_brush.Get(), sx, 0, ew, kTabStripH, col(0x15171B));
+    fillRect(m_rt.Get(), m_brush.Get(), sx, kTabStripH - 1, ew, 1, col(0x272A32));
+
+    float tx = sx + 10.f;
+    const float tabW = 118.f, tabH = 34.f, tabY = 6.f, gap = 4.f;
+    for (size_t i = 0; i < m_tabs.size(); i++) {
+        if (tx + tabW > (float)m_width - 54.f) break;
+        bool active = ((int)i == m_activeTab);
+        if (active) {
+            fillRound(m_rt.Get(), m_brush.Get(), tx, tabY, tabW, tabH, 8.f, 8.f, col(0x22252E));
+            strokeRound(m_rt.Get(), m_brush.Get(), tx, tabY, tabW, tabH, 8.f, 8.f, col(0x323642), 1.f);
+            fillRound(m_rt.Get(), m_brush.Get(), tx + 12.f, tabY + tabH - 3.5f, tabW - 24.f, 2.f, 1.f, 1.f, col(kAccent));
+        }
+        drawText(m_rt.Get(), m_brush.Get(), m_uiFormat, m_tabs[i].name, tx + 14.f, tabY + 8.f, tabW - 24.f, 20.f,
+                 active ? col(0xF0F2F6) : col(0x858C9C));
+        tx += tabW + gap;
+    }
+
+    // '+' new tab
+    if (tx + 30.f < (float)m_width - 54.f) {
+        fillRound(m_rt.Get(), m_brush.Get(), tx + 2.f, 8.f, 30.f, 30.f, 8.f, 8.f, col(0x1E2128));
+        strokeRound(m_rt.Get(), m_brush.Get(), tx + 2.f, 8.f, 30.f, 30.f, 8.f, 8.f, col(0x2E323C), 1.f);
+        drawLine(m_rt.Get(), m_brush.Get(), tx + 17.f, 16.f, tx + 17.f, 30.f, col(0xA9AFBD), 1.6f);
+        drawLine(m_rt.Get(), m_brush.Get(), tx + 10.f, 23.f, tx + 24.f, 23.f, col(0xA9AFBD), 1.6f);
+    }
+
+    // top-right panel toggle
+    {
+        float px = (float)m_width - 44.f, py = 8.f;
+        bool on = m_showOutput;
+        fillRound(m_rt.Get(), m_brush.Get(), px, py, 30.f, 30.f, 8.f, 8.f, on ? colA(kAccent, 0.22f) : col(0x1E2128));
+        strokeRound(m_rt.Get(), m_brush.Get(), px, py, 30.f, 30.f, 8.f, 8.f, on ? colA(kAccent, 0.8f) : col(0x2E323C), 1.f);
+        D2D1_COLOR_F pc = on ? col(0xB9BBFF) : col(0xA9AFBD);
+        strokeRect(m_rt.Get(), m_brush.Get(), px + 8.f, py + 8.f, 14.f, 14.f, pc, 1.3f);
+        fillRect(m_rt.Get(), m_brush.Get(), px + 9.3f, py + 9.3f, 4.8f, 11.4f, pc);
+    }
 
     // editor backdrop
-    fillRect(m_rt.Get(), m_brush.Get(), sx, kTabStripH, ew, eh - kTabStripH, col(0xF4F1EB));
+    fillRect(m_rt.Get(), m_brush.Get(), sx, kTabStripH, ew, eh - kTabStripH, col(0x131418));
 
     if (m_tabs.empty()) return;
     const std::wstring& content = m_tabs[m_activeTab].content;
 
-    // split lines
     std::vector<std::wstring> lines;
     {
         size_t start = 0;
@@ -278,7 +425,6 @@ void App::drawEditor() {
     }
     if (lines.empty()) lines.push_back(L"");
 
-    // find caret line/col
     int caretLine = 0, caretCol = 0;
     {
         int pos = 0;
@@ -296,39 +442,43 @@ void App::drawEditor() {
         }
     }
 
-    float lineH = 20.f;
-    float gutterW = 46.f;
-    float top = kTabStripH + 8.f;
-    float scrollY = 0.f;
-    (void)scrollY;
-
     for (size_t i = 0; i < lines.size(); i++) {
-        float y = top + (float)i * lineH - m_scroll;
-        if (y + lineH < kTabStripH || y > eh) continue;
-        if ((int)i == caretLine) {
-            fillRect(m_rt.Get(), m_brush.Get(), sx, y, ew, lineH, colA(0x4F46E5, 0.06f));
+        float y = kEditorTop + (float)i * kLineH - m_scroll;
+        if (y + kLineH < kTabStripH || y > eh) continue;
+        bool active = ((int)i == caretLine);
+        if (active) {
+            fillRect(m_rt.Get(), m_brush.Get(), sx + 1.f, y, ew - 2.f, kLineH, colA(kAccent, 0.075f));
         }
-        // line numbers
+        // line number, right aligned in gutter
         std::wstring num = std::to_wstring(i + 1);
-        drawText(m_rt.Get(), m_brush.Get(), m_monoNumFormat, num, sx + 8, y, gutterW - 12, lineH,
-                 (int)i == caretLine ? col(0x4F46E5) : col(0xB3AC9E));
-        // code text
-        std::wstring disp = lines[i];
-        drawText(m_rt.Get(), m_brush.Get(), m_monoFormat, disp, sx + gutterW, y, ew - gutterW - 4, lineH, col(0x2A2823));
+        float nw = textWidth(m_dwriteFactory.Get(), m_monoNumFormat, num);
+        drawText(m_rt.Get(), m_brush.Get(), m_monoNumFormat, num, sx + kGutterW - 14.f - nw, y + 5.5f, nw + 4.f, kLineH, active ? col(0xA9AEC0) : col(0x4E5362));
+
+        // indent guides for leading spaces
+        const std::wstring& line = lines[i];
+        int lead = 0;
+        while (lead < (int)line.size() && line[lead] == L' ') lead++;
+        for (int c = 2; c <= lead; c += 2) {
+            float gx = sx + kGutterW + (float)c * kCharW + 0.5f;
+            drawLine(m_rt.Get(), m_brush.Get(), gx, y, gx, y + kLineH, colA(0xFFFFFF, 0.045f), 1.f);
+        }
+
+        drawText(m_rt.Get(), m_brush.Get(), m_monoFormat, line, sx + kGutterW, y + 5.5f, ew - kGutterW - 12.f, kLineH, col(0xE2E5EC));
     }
 
-    // caret
     if (m_focus == FocusTarget::Editor && m_caretVisible) {
-        float cx = sx + gutterW + (float)caretCol * 7.8f + 1.f;
-        float cy = top + (float)caretLine * lineH - m_scroll;
-        fillRect(m_rt.Get(), m_brush.Get(), cx, cy + 1, 1.5f, lineH - 2, col(0x4F46E5));
+        float cx = sx + kGutterW + (float)caretCol * kCharW + 0.5f;
+        float cy = kEditorTop + (float)caretLine * kLineH - m_scroll;
+        if (cy + kLineH > kTabStripH && cy < eh) {
+            fillRect(m_rt.Get(), m_brush.Get(), cx, cy + 4.f, 1.6f, kLineH - 8.f, col(0xB4B6FF));
+        }
     }
 }
 
 void App::drawStatusBar() {
     float y = (float)m_height - kStatusH;
-    fillRect(m_rt.Get(), m_brush.Get(), 0, y, (float)m_width, kStatusH, col(0xE9E4DA));
-    fillRect(m_rt.Get(), m_brush.Get(), 0, y, (float)m_width, 1, col(0xD6D0C4));
+    fillRect(m_rt.Get(), m_brush.Get(), 0, y, (float)m_width, kStatusH, col(0x0F1014));
+    fillRect(m_rt.Get(), m_brush.Get(), 0, y, (float)m_width, 1, col(0x242730));
 
     const std::wstring& content = m_tabs.empty() ? L"" : m_tabs[m_activeTab].content;
     int line = 1, colIdx = 1;
@@ -340,46 +490,133 @@ void App::drawStatusBar() {
     for (wchar_t c : content) if (c == L'\n') lineCount++;
 
     std::wstring name = m_tabs.empty() ? L"" : m_tabs[m_activeTab].name;
-    std::wstring left = name + L"  |  Lua  Ln " + std::to_wstring(line) + L", Col " + std::to_wstring(colIdx) +
-                        L"  |  " + std::to_wstring(lineCount) + L" line" + (lineCount == 1 ? L"" : L"s") +
-                        L"  |  " + std::to_wstring(content.size()) + L" B  |  Spaces: 2  |  UTF-8  |  LF";
-    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, left, 12, y + 5, (float)m_width - 320, 18, col(0x6B6558));
-    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, m_status, (float)m_width - 300, y + 5, 290, 18,
-             m_attached ? col(0x15803D) : col(0x9A3412));
+
+    // left: file name + Lua | + status
+    float lx = 14.f;
+    float fw = textWidth(m_dwriteFactory.Get(), m_smallFormat, name);
+    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, name, lx, y + 6.f, fw + 8.f, 18.f, col(0xD3D7E1));
+    lx += fw + 8.f;
+    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, L"Lua |", lx, y + 6.f, 44.f, 18.f, col(0x8B91A2));
+    lx += 36.f;
+    // status dot
+    m_brush->SetColor(m_attached ? col(0x4ADE80) : col(0xF59E0B));
+    m_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(lx + 4.f, y + 14.5f), 3.f, 3.f), m_brush.Get());
+    lx += 12.f;
+    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, m_status, lx, y + 6.f, 220.f, 18.f,
+             m_attached ? col(0x86EFAC) : col(0x9BA1B0));
+
+    // right: cursor and document stats
+    std::wstring stats = L"Ln " + std::to_wstring(line) + L", Col " + std::to_wstring(colIdx) +
+                         L"  |  " + std::to_wstring(lineCount) + L" line" + (lineCount == 1 ? L"" : L"s") +
+                         L"  |  " + std::to_wstring(content.size()) + L" B" +
+                         L"  |  Spaces: 2  |  UTF-8  |  LF";
+    float sw = textWidth(m_dwriteFactory.Get(), m_smallFormat, stats);
+    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, stats, (float)m_width - sw - 16.f, y + 6.f, sw + 6.f, 18.f, col(0x8B91A2));
 }
 
 void App::drawPill() {
     if (m_tabs.empty()) return;
-    float pillW = 236.f;
-    float pillH = 44.f;
-    float x = (float)m_width - pillW - 18.f;
-    float y = (float)m_height - kStatusH - pillH - 14.f;
+    D2D1_RECT_F pill = pillRectFor((float)m_width, (float)m_height);
+    float shadowOff = 5.f;
+    fillRound(m_rt.Get(), m_brush.Get(), pill.left - 1.f, pill.top + shadowOff, kPillW + 2.f, kPillH, kPillH * 0.5f, kPillH * 0.5f, colA(0x000000, 0.38f));
+    fillRound(m_rt.Get(), m_brush.Get(), pill.left, pill.top, kPillW, kPillH, kPillH * 0.5f, kPillH * 0.5f, col(0x20232A));
+    strokeRound(m_rt.Get(), m_brush.Get(), pill.left, pill.top, kPillW, kPillH, kPillH * 0.5f, kPillH * 0.5f, col(0x363A45), 1.2f);
 
-    // shadow
-    fillRect(m_rt.Get(), m_brush.Get(), x + 2, y + 3, pillW, pillH, colA(0x000000, 0.10f));
-    fillRect(m_rt.Get(), m_brush.Get(), x, y, pillW, pillH, col(0xFFFFFF));
-    // border effect
-    fillRect(m_rt.Get(), m_brush.Get(), x, y, pillW, 1, col(0xDDD8CE));
-    fillRect(m_rt.Get(), m_brush.Get(), x, y + pillH - 1, pillW, 1, col(0xDDD8CE));
-    fillRect(m_rt.Get(), m_brush.Get(), x, y, 1, pillH, col(0xDDD8CE));
-    fillRect(m_rt.Get(), m_brush.Get(), x + pillW - 1, y, 1, pillH, col(0xDDD8CE));
-
-    static const wchar_t* glyphs[6] = {L">", L"X", L"[]", L"O", L"@", L"!"};
     for (int i = 0; i < 6; i++) {
-        D2D1_RECT_F r = pillButtonRect(i, rect(x, y, pillW, pillH));
+        D2D1_RECT_F r = pillButtonRect(i, pill);
         float cx = (r.left + r.right) * 0.5f;
         float cy = (r.top + r.bottom) * 0.5f;
-        fillRect(m_rt.Get(), m_brush.Get(), cx - 15, cy - 15, 30, 30, col(0xF1EEE7));
-        drawText(m_rt.Get(), m_brush.Get(), m_uiFormat, glyphs[i], cx - 7, cy - 10, 20, 20, col(0x3B3730));
+        float rad = (r.right - r.left) * 0.5f;
+        bool hover = (i == m_hoverBtn);
+        DWORD bg = (i == 0) ? (hover ? 0x777AF5 : kAccent) : (hover ? 0x3B404D : 0x2B2F38);
+        m_brush->SetColor(col(bg));
+        m_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), m_brush.Get());
+        if (i == 0) {
+            if (!m_playGeo && m_d2dFactory) {
+                m_d2dFactory->CreatePathGeometry(&m_playGeo);
+                if (m_playGeo) {
+                    ComPtr<ID2D1GeometrySink> sink;
+                    m_playGeo->Open(&sink);
+                    sink->BeginFigure(D2D1::Point2F(-3.5f, -5.5f), D2D1_FIGURE_BEGIN_FILLED);
+                    sink->AddLine(D2D1::Point2F(5.5f, 0.f));
+                    sink->AddLine(D2D1::Point2F(-3.5f, 5.5f));
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    sink->Close();
+                }
+            }
+            if (m_playGeo) {
+                m_brush->SetColor(col(0xFFFFFF));
+                m_rt->SetTransform(D2D1::Matrix3x2F::Translation(cx, cy));
+                m_rt->FillGeometry(m_playGeo.Get(), m_brush.Get());
+                m_rt->SetTransform(D2D1::Matrix3x2F::Identity());
+            }
+        } else {
+            D2D1_COLOR_F ic = hover ? col(0xF2F4F8) : col(0xCFD3DE);
+            switch (i) {
+            case 1: // trash
+                drawLine(m_rt.Get(), m_brush.Get(), cx - 7.f, cy - 5.5f, cx + 7.f, cy - 5.5f, ic, 1.5f);
+                fillRect(m_rt.Get(), m_brush.Get(), cx - 3.f, cy - 8.f, 6.f, 2.2f, ic);
+                strokeRound(m_rt.Get(), m_brush.Get(), cx - 5.f, cy - 3.5f, 10.f, 12.f, 1.6f, 1.6f, ic, 1.5f);
+                drawLine(m_rt.Get(), m_brush.Get(), cx - 2.3f, cy - 0.5f, cx - 2.3f, cy + 6.f, ic, 1.2f);
+                drawLine(m_rt.Get(), m_brush.Get(), cx + 2.3f, cy - 0.5f, cx + 2.3f, cy + 6.f, ic, 1.2f);
+                break;
+            case 2: // copy
+                strokeRound(m_rt.Get(), m_brush.Get(), cx - 7.5f, cy - 7.f, 10.f, 12.f, 2.f, 2.f, ic, 1.5f);
+                fillRound(m_rt.Get(), m_brush.Get(), cx - 3.f, cy - 4.5f, 10.5f, 12.5f, 2.f, 2.f, col(bg));
+                strokeRound(m_rt.Get(), m_brush.Get(), cx - 3.f, cy - 4.5f, 10.5f, 12.5f, 2.f, 2.f, ic, 1.5f);
+                break;
+            case 3: // terminal
+                strokeRound(m_rt.Get(), m_brush.Get(), cx - 8.5f, cy - 7.f, 17.f, 14.f, 2.5f, 2.5f, ic, 1.5f);
+                drawLine(m_rt.Get(), m_brush.Get(), cx - 4.5f, cy - 3.5f, cx - 1.5f, cy, ic, 1.5f);
+                drawLine(m_rt.Get(), m_brush.Get(), cx - 1.5f, cy, cx - 4.5f, cy + 3.5f, ic, 1.5f);
+                drawLine(m_rt.Get(), m_brush.Get(), cx + 0.5f, cy + 3.5f, cx + 5.f, cy + 3.5f, ic, 1.5f);
+                break;
+            case 4: // link
+                m_rt->SetTransform(D2D1::Matrix3x2F::Rotation(-45.f, D2D1::Point2F(cx, cy)));
+                strokeRound(m_rt.Get(), m_brush.Get(), cx - 10.f, cy - 3.6f, 10.5f, 7.2f, 3.6f, 3.6f, ic, 1.5f);
+                strokeRound(m_rt.Get(), m_brush.Get(), cx - 0.5f, cy - 3.6f, 10.5f, 7.2f, 3.6f, 3.6f, ic, 1.5f);
+                m_rt->SetTransform(D2D1::Matrix3x2F::Identity());
+                break;
+            case 5: // power
+                drawPowerIcon(cx, cy, ic);
+                break;
+            }
+        }
     }
 }
 
+void App::drawPowerIcon(float cx, float cy, D2D1_COLOR_F c) {
+    if (!m_powerGeo && m_d2dFactory) {
+        const float r = 8.2f;
+        m_d2dFactory->CreatePathGeometry(&m_powerGeo);
+        if (m_powerGeo) {
+            ComPtr<ID2D1GeometrySink> sink;
+            m_powerGeo->Open(&sink);
+            if (sink) {
+                D2D1_POINT_2F start = D2D1::Point2F(r * 0.5f, -r * 0.866f);
+                D2D1_POINT_2F end = D2D1::Point2F(-r * 0.5f, -r * 0.866f);
+                sink->BeginFigure(start, D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddArc(D2D1::ArcSegment(end, D2D1::SizeF(r, r), 0.f,
+                                              D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_LARGE));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                sink->Close();
+            }
+        }
+    }
+    m_brush->SetColor(c);
+    if (m_powerGeo) {
+        m_rt->SetTransform(D2D1::Matrix3x2F::Translation(cx, cy));
+        m_rt->DrawGeometry(m_powerGeo.Get(), m_brush.Get(), 1.8f);
+        m_rt->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
+    drawLine(m_rt.Get(), m_brush.Get(), cx, cy - 11.5f, cx, cy - 1.5f, c, 1.8f);
+}
+
 D2D1_RECT_F App::pillButtonRect(int i, D2D1_RECT_F pill) {
-    float innerX = pill.left + 14.f;
-    float w = 30.f, gap = 5.f;
-    float x = innerX + (float)i * (w + gap);
+    const float d = 40.f, gap = 10.f, pad = 12.f;
     float cy = (pill.top + pill.bottom) * 0.5f;
-    return D2D1::RectF(x, cy - 15.f, x + w, cy + 15.f);
+    float x = pill.left + pad + (float)i * (d + gap);
+    return D2D1::RectF(x, cy - d * 0.5f, x + d, cy + d * 0.5f);
 }
 
 int App::pillButtonAt(int x, int y, D2D1_RECT_F pill) {
@@ -391,12 +628,15 @@ int App::pillButtonAt(int x, int y, D2D1_RECT_F pill) {
 }
 
 void App::drawOutput() {
-    float oh = 140.f;
+    float oh = 150.f;
+    float sx = kSidebarW;
     float y = (float)m_height - kStatusH - oh;
-    fillRect(m_rt.Get(), m_brush.Get(), kSidebarW, y, (float)m_width - kSidebarW, oh, col(0x1E1B16));
+    fillRect(m_rt.Get(), m_brush.Get(), sx, y, (float)m_width - sx, oh, colA(0x0B0C0F, 0.96f));
+    fillRect(m_rt.Get(), m_brush.Get(), sx, y, (float)m_width - sx, 1, col(0x2C303A));
+    drawText(m_rt.Get(), m_brush.Get(), m_smallFormat, L"OUTPUT", sx + 14.f, y + 8.f, 100.f, 16.f, col(0x6F7585));
     std::wstring out = m_output;
     if (out.size() > 2000) out = out.substr(out.size() - 2000);
-    drawText(m_rt.Get(), m_brush.Get(), m_monoFormat, out, kSidebarW + 12, y + 8, (float)m_width - kSidebarW - 24, oh - 12, col(0xE8E2D5));
+    drawText(m_rt.Get(), m_brush.Get(), m_monoFormat, out, sx + 14.f, y + 28.f, (float)m_width - sx - 28.f, oh - 36.f, col(0xCDD2DF));
 }
 
 void App::runActiveScript() {
@@ -586,30 +826,68 @@ void App::onKeyDown(UINT vk) {
 }
 
 void App::onMouseDown(int x, int y) {
-    // tab strip plus button
-    if (x > (int)kSidebarW && x < (int)kSidebarW + 150 && y < (int)kTabStripH) {
-        if (x > (int)kSidebarW + 124) addTab();
-        return;
-    }
-    if (x < (int)kSidebarW) {
-        // filter box
-        if (y >= 80 && y <= 106) { m_focus = FocusTarget::Filter; return; }
-        // tab list
-        int idx = (y - 148) / 28;
-        if (y >= 145 && idx >= 0 && idx < (int)m_tabs.size()) {
-            m_activeTab = idx;
-            m_caret = (int)m_tabs[idx].content.size();
-            m_focus = FocusTarget::Editor;
+    float sx = kSidebarW;
+    float fw = (float)m_width;
+    float fh = (float)m_height;
+
+    // top strip
+    if (y < (int)kTabStripH && x > (int)sx) {
+        if (x >= (int)fw - 50 && x <= (int)fw - 8) {
+            m_showOutput = !m_showOutput;
             InvalidateRect(m_hwnd, nullptr, FALSE);
+            return;
+        }
+        float tx = sx + 10.f;
+        const float tabW = 118.f, gap = 4.f;
+        for (size_t i = 0; i < m_tabs.size(); i++) {
+            if (tx + tabW > fw - 54.f) break;
+            if (x >= (int)tx && x <= (int)(tx + tabW) && y >= 6 && y <= 40) {
+                m_activeTab = (int)i;
+                m_caret = (int)m_tabs[i].content.size();
+                m_focus = FocusTarget::Editor;
+                InvalidateRect(m_hwnd, nullptr, FALSE);
+                return;
+            }
+            tx += tabW + gap;
+        }
+        if (x >= (int)(tx + 2) && x <= (int)(tx + 32) && y >= 8 && y <= 38 && tx + 30.f < fw - 54.f) {
+            addTab();
+            return;
         }
         return;
     }
+
+    if (x < (int)kSidebarW) {
+        // Workspace / Autoexec toggle
+        if (y >= 50 && y <= 78 && x >= 16 && x <= 184) {
+            m_segMode = (x < 100) ? 0 : 1;
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+            return;
+        }
+        // filter box
+        if (y >= 88 && y <= 122 && x >= 16 && x <= (int)kSidebarW - 16) {
+            m_focus = FocusTarget::Filter;
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+            return;
+        }
+        // tree list
+        if (m_segMode == 0 && y >= (int)kTreeTop) {
+            int row = (int)((y - kTreeTop) / kTreeRowH);
+            std::vector<int> visible = filteredTabs(m_tabs, m_filter);
+            if (row >= 0 && row < (int)visible.size()) {
+                m_activeTab = visible[row];
+                m_caret = (int)m_tabs[m_activeTab].content.size();
+                m_focus = FocusTarget::Editor;
+                InvalidateRect(m_hwnd, nullptr, FALSE);
+            }
+        }
+        return;
+    }
+
     // pill hit test
     if (!m_tabs.empty()) {
-        float pillW = 236.f, pillH = 44.f;
-        float px = (float)m_width - pillW - 18.f;
-        float py = (float)m_height - kStatusH - pillH - 14.f;
-        int btn = pillButtonAt(x, y, rect(px, py, pillW, pillH));
+        D2D1_RECT_F pill = pillRectFor(fw, fh);
+        int btn = pillButtonAt(x, y, pill);
         if (btn >= 0) {
             switch (btn) {
             case 0: runActiveScript(); break;
@@ -622,15 +900,17 @@ void App::onMouseDown(int x, int y) {
             return;
         }
     }
+
     // editor click
-    if (x > (int)kSidebarW && y > (int)kTabStripH && !m_tabs.empty()) {
+    if (x > (int)sx && y > (int)kTabStripH && !m_tabs.empty()) {
         m_focus = FocusTarget::Editor;
-        float gutterW = 46.f;
-        int col = (int)((x - (kSidebarW + gutterW)) / 7.8f);
-        int lineIdx = (int)((y - (kTabStripH + 8.f) + m_scroll) / 20.f);
+        int col = (int)((x - (sx + kGutterW)) / kCharW);
+        int lineIdx = (int)((y - kEditorTop + m_scroll) / kLineH);
         std::wstring& content = m_tabs[m_activeTab].content;
         if (col < 0) col = 0;
+        if (lineIdx < 0) lineIdx = 0;
         int curLine = 0, pos = 0;
+        m_caret = (int)content.size();
         for (int i = 0; i <= (int)content.size(); i++) {
             if (curLine == lineIdx) {
                 int lineLen = 0;
@@ -645,7 +925,18 @@ void App::onMouseDown(int x, int y) {
     }
 }
 
-void App::onMouseMove(int, int) {}
+void App::onMouseMove(int x, int y) {
+    int hb = -1;
+    if (!m_tabs.empty()) {
+        D2D1_RECT_F pill = pillRectFor((float)m_width, (float)m_height);
+        hb = pillButtonAt(x, y, pill);
+    }
+    if (hb != m_hoverBtn) {
+        m_hoverBtn = hb;
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
+}
+
 void App::onMouseUp(int, int) {}
 
 void App::onMouseWheel(int delta) {
@@ -656,5 +947,5 @@ void App::onMouseWheel(int delta) {
 
 void App::onTimer() {
     m_caretVisible = !m_caretVisible;
-    InvalidateRect(m_hwnd, nullptr, FALSE);
+    if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE);
 }

@@ -42,12 +42,12 @@ static int l_lz4compress(lua_State* L) {
 static int l_lz4decompress(lua_State* L) {
     size_t len = 0;
     const char* s = luaL_checklstring(L, 1, &len);
-    if (len < 4) return luaL_error(L, "invalid lz4 data");
+    if (len < 4) { luaL_error(L, "invalid lz4 data"); return 0; }
     uint32_t outSize = 0;
     memcpy(&outSize, s, 4);
     std::string out;
     if (!lz4_decompress_block(std::string(s + 4, len - 4), out)) {
-        return luaL_error(L, "lz4 decompression failed");
+        luaL_error(L, "lz4 decompression failed"); return 0;
     }
     lua_pushlstring(L, out.data(), out.size());
     return 1;

@@ -35,6 +35,7 @@ public:
     void attachRoblox();
     void killRoblox();
     void openFile();
+    void saveFile();
     void copyScript();
     void deleteScript();
     void addTab();
@@ -51,6 +52,7 @@ private:
     void drawOutput();
     D2D1_RECT_F pillButtonRect(int i, D2D1_RECT_F pill);
     int pillButtonAt(int x, int y, D2D1_RECT_F pill);
+    void drawPowerIcon(float cx, float cy, D2D1_COLOR_F c);
 
     HINSTANCE m_hInst = nullptr;
     HWND m_hwnd = nullptr;
@@ -62,14 +64,19 @@ private:
     Microsoft::WRL::ComPtr<IDWriteFactory> m_dwriteFactory;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> m_rt;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> m_brush;
+    Microsoft::WRL::ComPtr<ID2D1PathGeometry> m_playGeo;
+    Microsoft::WRL::ComPtr<ID2D1PathGeometry> m_powerGeo;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_uiFormat;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_monoFormat;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_monoNumFormat;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_smallFormat;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_titleFormat;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> m_iconFormat;
 
     std::vector<ScriptTab> m_tabs;
     int m_activeTab = 0;
+    int m_segMode = 0;
+    int m_hoverBtn = -1;
     int m_caret = 0;
     bool m_caretVisible = true;
     FocusTarget m_focus = FocusTarget::Editor;

@@ -26,7 +26,7 @@ static std::string header_lookup(const std::wstring& headers, const std::wstring
 static int l_request(lua_State* L) {
     if (!lua_istable(L, 1)) luaL_typeerror(L, 1, "table");
     lua_getfield(L, 1, "Url");
-    if (!lua_isstring(L, -1)) return luaL_error(L, "request: Url is required");
+    if (!lua_isstring(L, -1)) { luaL_error(L, "request: Url is required"); return 0; }
     std::string url = lua_tostring(L, -1);
     lua_pop(L, 1);
 

@@ -67,10 +67,10 @@ static int l_readfile(lua_State* L) {
     const char* p = luaL_checkstring(L, 1);
     bool ok = false;
     std::string full = resolve_path(p, ok);
-    if (!ok) return luaL_error(L, "invalid path");
+    if (!ok) { luaL_error(L, "invalid path"); return 0; }
     bool rok = false;
     std::string data = read_file_bytes(full, rok);
-    if (!rok) return luaL_error(L, "could not read file '%s'", p);
+    if (!rok) { luaL_error(L, "could not read file '%s'", p); return 0; }
     lua_pushlstring(L, data.data(), data.size());
     return 1;
 }
@@ -81,8 +81,8 @@ static int l_writefile(lua_State* L) {
     const char* data = luaL_checklstring(L, 2, &len);
     bool ok = false;
     std::string full = resolve_path(p, ok);
-    if (!ok) return luaL_error(L, "invalid path");
-    if (!write_file_bytes(full, std::string(data, len))) return luaL_error(L, "could not write file");
+    if (!ok) { luaL_error(L, "invalid path"); return 0; }
+    if (!write_file_bytes(full, std::string(data, len))) { luaL_error(L, "could not write file"); return 0; }
     return 0;
 }
 
@@ -92,9 +92,9 @@ static int l_appendfile(lua_State* L) {
     const char* data = luaL_checklstring(L, 2, &len);
     bool ok = false;
     std::string full = resolve_path(p, ok);
-    if (!ok) return luaL_error(L, "invalid path");
+    if (!ok) { luaL_error(L, "invalid path"); return 0; }
     std::ofstream f(fs::u8path(full), std::ios::binary | std::ios::app);
-    if (!f) return luaL_error(L, "could not append file");
+    if (!f) { luaL_error(L, "could not append file"); return 0; }
     f.write(data, (std::streamsize)len);
     return 0;
 }
@@ -103,7 +103,7 @@ static int l_delfile(lua_State* L) {
     const char* p = luaL_checkstring(L, 1);
     bool ok = false;
     std::string full = resolve_path(p, ok);
-    if (!ok) return luaL_error(L, "invalid path");
+    if (!ok) { luaL_error(L, "invalid path"); return 0; }
     std::error_code ec;
     fs::remove(fs::u8path(full), ec);
     return 0;
@@ -133,7 +133,7 @@ static int l_makefolder(lua_State* L) {
     const char* p = luaL_checkstring(L, 1);
     bool ok = false;
     std::string full = resolve_path(p, ok);
-    if (!ok) return luaL_error(L, "invalid path");
+    if (!ok) { luaL_error(L, "invalid path"); return 0; }
     std::error_code ec;
     fs::create_directories(fs::u8path(full), ec);
     return 0;
@@ -143,7 +143,7 @@ static int l_delfolder(lua_State* L) {
     const char* p = luaL_checkstring(L, 1);
     bool ok = false;
     std::string full = resolve_path(p, ok);
-    if (!ok) return luaL_error(L, "invalid path");
+    if (!ok) { luaL_error(L, "invalid path"); return 0; }
     std::error_code ec;
     fs::remove_all(fs::u8path(full), ec);
     return 0;
@@ -153,7 +153,7 @@ static int l_listfiles(lua_State* L) {
     const char* p = luaL_checkstring(L, 1);
     bool ok = false;
     std::string full = resolve_path(p, ok);
-    if (!ok) return luaL_error(L, "invalid path");
+    if (!ok) { luaL_error(L, "invalid path"); return 0; }
     lua_newtable(L);
     std::error_code ec;
     int idx = 1;
@@ -174,8 +174,8 @@ static int l_getcustomasset(lua_State* L) {
     const char* p = luaL_checkstring(L, 1);
     bool ok = false;
     std::string full = resolve_path(p, ok);
-    if (!ok) return luaL_error(L, "invalid path");
-    if (!path_exists(full)) return luaL_error(L, "file does not exist");
+    if (!ok) { luaL_error(L, "invalid path"); return 0; }
+    if (!path_exists(full)) { luaL_error(L, "file does not exist"); return 0; }
     std::string out = "rbxasset://" + std::string(p);
     lua_pushlstring(L, out.data(), out.size());
     return 1;
@@ -186,15 +186,15 @@ static int l_loadfile(lua_State* L) {
     const char* p = luaL_checkstring(L, 1);
     bool ok = false;
     std::string full = resolve_path(p, ok);
-    if (!ok) return luaL_error(L, "invalid path");
+    if (!ok) { luaL_error(L, "invalid path"); return 0; }
     bool rok = false;
     std::string src = read_file_bytes(full, rok);
-    if (!rok) return luaL_error(L, "could not read file");
+    if (!rok) { luaL_error(L, "could not read file"); return 0; }
     lua_rawgeti(L, LUA_REGISTRYINDEX, rt->globalsRef);
     int envIdx = lua_gettop(L);
     size_t sz = 0;
     char* bc = luau_compile(src.c_str(), src.size(), nullptr, &sz);
-    if (!bc) return luaL_error(L, "compile failed");
+    if (!bc) { luaL_error(L, "compile failed"); return 0; }
     int res = luau_load(L, p, bc, sz, envIdx);
     free(bc);
     if (res != 0) {
@@ -203,7 +203,7 @@ static int l_loadfile(lua_State* L) {
         std::string msg = em ? std::string(em, len) : "load error";
         lua_pop(L, 1);
         lua_remove(L, envIdx);
-        return luaL_error(L, "%s", msg.c_str());
+        luaL_error(L, "%s", msg.c_str()); return 0;
     }
     Closure* cl = clvalue(luaA_toobject(L, -1));
     mark_executor_proto(cl->l.p);
