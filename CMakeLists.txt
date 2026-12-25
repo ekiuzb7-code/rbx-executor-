@@ -39,7 +39,7 @@ add_executable(rbxexec WIN32
     src/sandbox/reflection.cpp
 )
 
-target_include_directories(rbxexec PRIVATE include)
+target_include_directories(rbxexec PRIVATE include src)
 target_include_directories(rbxexec PRIVATE ${luau_SOURCE_DIR}/VM/src)
 
 target_link_libraries(rbxexec PRIVATE
