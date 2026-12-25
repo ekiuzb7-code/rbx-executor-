@@ -185,9 +185,15 @@ bool App::init(HINSTANCE hInst) {
                                       DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
                                       12.f, L"en-us", &m_iconFormat);
 
-    for (auto* fp : {&m_uiFormat, &m_monoFormat, &m_monoNumFormat, &m_smallFormat, &m_titleFormat, &m_iconFormat}) {
-        if (*fp) (*fp)->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    }
+    auto noWrap = [](const ComPtr<IDWriteTextFormat>& fmt) {
+        if (fmt) fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    };
+    noWrap(m_uiFormat);
+    noWrap(m_monoFormat);
+    noWrap(m_monoNumFormat);
+    noWrap(m_smallFormat);
+    noWrap(m_titleFormat);
+    noWrap(m_iconFormat);
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
