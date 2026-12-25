@@ -25,7 +25,7 @@ static InstanceRecord* make_record(Runtime* rt, const std::string& className,
 InstanceRecord* to_instance(lua_State* L, int idx) {
     if (!L || lua_type(L, idx) != LUA_TUSERDATA) return nullptr;
     if (lua_userdatatag(L, idx) != kInstanceTag) return nullptr;
-    if (lua_rawlen(L, idx) < sizeof(InstanceRecord*)) return nullptr;
+    if (lua_objlen(L, idx) < sizeof(InstanceRecord*)) return nullptr;
     InstanceRecord* rec = nullptr;
     memcpy(&rec, lua_touserdata(L, idx), sizeof(rec));
     return rec;
